@@ -1,0 +1,58 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(rgba8, binding = 0) uniform writeonly image2D outImage;
+
+struct Charge {
+    vec2 pos;
+    float q;
+    float pad;
+};
+
+layout(std430, binding = 1) readonly buffer ChargeBuffer {
+    Charge charges[];
+};
+
+layout(push_constant) uniform Constants {
+    uint chargeCount;
+    float scale;
+} pc;
+
+vec3 fieldBgColor(float t) {
+    t = clamp(t, 0.0, 1.0);
+    vec3 dark   = vec3(0.03, 0.04, 0.07);
+    vec3 mid    = vec3(0.07, 0.14, 0.24);
+    vec3 bright = vec3(0.14, 0.26, 0.38);
+    if (t < 0.5) return mix(dark, mid, t * 2.0);
+    return mix(mid, bright, (t - 0.5) * 2.0);
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(outImage);
+    if (pixel.x >= size.x || pixel.y >= size.y) return;
+
+    vec2 uv = vec2(pixel);
+    vec2 E = vec2(0.0);
+
+    for (uint i = 0; i < pc.chargeCount; ++i) {
+        vec2 diff = uv - charges[i].pos;
+        float distSq = dot(diff, diff) + 36.0;
+        float dist = sqrt(distSq);
+        E += charges[i].q * diff / (distSq * dist);
+    }
+
+    float mag = length(E) * pc.scale;
+    float norm = log(1.0 + mag) / 6.0;
+    vec3 color = fieldBgColor(norm);
+
+    for (uint i = 0; i < pc.chargeCount; ++i) {
+        float d = distance(uv, charges[i].pos);
+        if (d < 8.0) {
+            color = charges[i].q > 0.0 ? vec3(0.95, 0.25, 0.25) : vec3(0.25, 0.60, 1.0);
+        }
+    }
+
+    imageStore(outImage, pixel, vec4(color, 1.0));
+}

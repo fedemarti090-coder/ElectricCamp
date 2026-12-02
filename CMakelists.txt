@@ -1,0 +1,75 @@
+cmake_minimum_required(VERSION 3.20)
+project(ElectricCamp LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+add_executable(ElectricCamp
+    main.cpp
+    src/windowGPU.hpp
+)
+
+target_include_directories(ElectricCamp PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+set(Vulkan_ROOT "$ENV{VULKAN_SDK}")
+find_package(Vulkan REQUIRED)
+
+find_program(GLSLC_EXECUTABLE glslc HINTS "$ENV{VULKAN_SDK}/Bin")
+if(NOT GLSLC_EXECUTABLE)
+    message(FATAL_ERROR "glslc non trovato! Controlla VULKAN_SDK.")
+endif()
+
+set(COMP_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/field.comp")
+set(COMP_SPV "${CMAKE_CURRENT_BINARY_DIR}/field.comp.spv")
+
+set(VERT_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/line.vert")
+set(VERT_SPV "${CMAKE_CURRENT_BINARY_DIR}/line.vert.spv")
+
+set(FRAG_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/line.frag")
+set(FRAG_SPV "${CMAKE_CURRENT_BINARY_DIR}/line.frag.spv")
+
+add_custom_command(
+    OUTPUT "${COMP_SPV}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}"
+    COMMAND "${GLSLC_EXECUTABLE}" "${COMP_SRC}" -o "${COMP_SPV}"
+    DEPENDS "${COMP_SRC}"
+    COMMENT "Compilazione field.comp -> field.comp.spv"
+)
+
+add_custom_command(
+    OUTPUT "${VERT_SPV}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}"
+    COMMAND "${GLSLC_EXECUTABLE}" "${VERT_SRC}" -o "${VERT_SPV}"
+    DEPENDS "${VERT_SRC}"
+    COMMENT "Compilazione line.vert -> line.vert.spv"
+)
+
+add_custom_command(
+    OUTPUT "${FRAG_SPV}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}"
+    COMMAND "${GLSLC_EXECUTABLE}" "${FRAG_SRC}" -o "${FRAG_SPV}"
+    DEPENDS "${FRAG_SRC}"
+    COMMENT "Compilazione line.frag -> line.frag.spv"
+)
+
+add_custom_target(CompileShaders DEPENDS "${COMP_SPV}" "${VERT_SPV}" "${FRAG_SPV}")
+add_dependencies(ElectricCamp CompileShaders)
+
+target_link_libraries(ElectricCamp PRIVATE
+    Vulkan::Vulkan
+    user32
+    gdi32
+)
+
+if(MSVC)
+    target_link_options(ElectricCamp PRIVATE "/SUBSYSTEM:CONSOLE")
+    # target_link_options(ElectricCamp PRIVATE "/SUBSYSTEM:WINDOWS")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    # target_link_options(ElectricCamp PRIVATE "-mwindows")
+    if(MINGW)
+        target_link_options(ElectricCamp PRIVATE "-municode")
+    endif()
+endif()
