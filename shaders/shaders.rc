@@ -1,0 +1,5 @@
+#pragma code_page(65001)
+
+101 RCDATA "field.comp.spv"
+102 RCDATA "line.vert.spv"
+103 RCDATA "line.frag.spv"
