@@ -11,6 +11,7 @@ Posiziona, sposta e combina cariche positive e negative per esplorare visivament
 > * **Click / Trascina sinistro:** inserisce una carica positiva (`+`) oppure aggancia e sposta una carica già presente.
 > * **Click / Trascina destro:** inserisce una carica negativa (`-`) oppure aggancia e sposta una carica già presente.
 > * **Rotella sopra una carica:** aumenta o diminuisce la carica di `1 C` per scatto; a `0 C` la particella diventa grigia e non genera campo.
+> * **Cestino in basso a destra:** trascina una particella sopra l'icona per eliminarla; tieni premuto per 1,5 secondi per svuotare la scena.
 
 ### Cosa mostra
 - **Mappa d'intensità su compute shader:** calcola in parallelo su GPU il contributo del campo per ogni pixel e lo proietta sullo schermo.

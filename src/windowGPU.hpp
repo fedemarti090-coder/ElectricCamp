@@ -92,6 +92,33 @@ private:
     bool trackingMouseLeave = false;
     int wheelDeltaRemainder = 0;
     int wheelChargeIndex = -1;
+    static constexpr ULONGLONG CLEAR_SCENE_HOLD_MS = 1500;
+    bool trashButtonPressed = false;
+    bool trashButtonCancelled = false;
+    bool pointerOverTrash = false;
+    ULONGLONG trashButtonPressTime = 0;
+
+    bool isTrashButtonHit(float mx, float my) const
+    {
+        float sceneWidth = static_cast<float>(width);
+        float sceneHeight = static_cast<float>(height);
+        constexpr float buttonSize = 52.0f;
+        constexpr float margin = 14.0f;
+        float left = sceneWidth - buttonSize - margin;
+        float top = sceneHeight - buttonSize - margin;
+        return mx >= left && mx <= left + buttonSize &&
+               my >= top && my <= top + buttonSize;
+    }
+
+    void clearScene()
+    {
+        charges.clear();
+        hoveredChargeIndex = -1;
+        draggedChargeIndex = -1;
+        wheelChargeIndex = -1;
+        wheelDeltaRemainder = 0;
+        isDragging = false;
+    }
 
     int findChargeAt(float mx, float my, float grabRadius = 15.0f) const
     {
@@ -143,6 +170,20 @@ private:
 
     void handleMouseDown(HWND hwnd, float mx, float my, float newChargeValue)
     {
+        pointerOverTrash = isTrashButtonHit(mx, my);
+        if (pointerOverTrash)
+        {
+            hoveredChargeIndex = -1;
+            if (newChargeValue > 0.0f)
+            {
+                trashButtonPressed = true;
+                trashButtonCancelled = false;
+                trashButtonPressTime = GetTickCount64();
+                SetCapture(hwnd);
+            }
+            return;
+        }
+
         int hit = findChargeAt(mx, my, 15.0f);
         if (hit >= 0)
         {
@@ -165,6 +206,15 @@ private:
 
     void handleMouseMove(float mx, float my)
     {
+        pointerOverTrash = isTrashButtonHit(mx, my);
+        if (trashButtonPressed)
+        {
+            if (!pointerOverTrash)
+                trashButtonCancelled = true;
+            hoveredChargeIndex = -1;
+            return;
+        }
+
         if (!isDragging || draggedChargeIndex < 0 || draggedChargeIndex >= static_cast<int>(charges.size()))
         {
             hoveredChargeIndex = findChargeAt(mx, my);
@@ -179,13 +229,60 @@ private:
         hoveredChargeIndex = draggedChargeIndex;
     }
 
-    void handleMouseUp()
+    void updateClearSceneHold(HWND hwnd)
     {
+        if (!trashButtonPressed || trashButtonCancelled ||
+            GetTickCount64() - trashButtonPressTime < CLEAR_SCENE_HOLD_MS)
+        {
+            return;
+        }
+
+        clearScene();
+        trashButtonPressed = false;
+        trashButtonCancelled = false;
+        if (GetCapture() == hwnd)
+            ReleaseCapture();
+    }
+
+    void handleMouseUp(HWND hwnd, float mx, float my)
+    {
+        pointerOverTrash = isTrashButtonHit(mx, my);
+        if (trashButtonPressed)
+        {
+            if (!pointerOverTrash)
+                trashButtonCancelled = true;
+            if (!trashButtonCancelled &&
+                GetTickCount64() - trashButtonPressTime >= CLEAR_SCENE_HOLD_MS)
+            {
+                clearScene();
+            }
+            trashButtonPressed = false;
+            trashButtonCancelled = false;
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            return;
+        }
+
         if (isDragging)
         {
+            if (pointerOverTrash &&
+                draggedChargeIndex >= 0 &&
+                draggedChargeIndex < static_cast<int>(charges.size()))
+            {
+                charges.erase(charges.begin() + draggedChargeIndex);
+                hoveredChargeIndex = -1;
+                wheelChargeIndex = -1;
+                wheelDeltaRemainder = 0;
+            }
+            else
+            {
+                hoveredChargeIndex = findChargeAt(mx, my);
+            }
+
             isDragging = false;
             draggedChargeIndex = -1;
-            ReleaseCapture();
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
         }
     }
 
@@ -426,6 +523,68 @@ private:
 
         appendBitmapText(vertices, text, x, y, 1.0f, 0.02f, 0.03f, 0.05f);
         appendBitmapText(vertices, text, x, y, 0.0f, 1.0f, 0.96f, 0.78f);
+    }
+
+    static void appendUiLine(std::vector<LineVertex> &vertices,
+                             float x1, float y1, float x2, float y2,
+                             float r, float g, float b)
+    {
+        if (vertices.size() + 2 > MAX_LINE_VERTICES)
+            return;
+        vertices.push_back({x1, y1, r, g, b});
+        vertices.push_back({x2, y2, r, g, b});
+    }
+
+    void appendTrashButton(std::vector<LineVertex> &vertices) const
+    {
+        if (swapChainExtent.width == 0 || swapChainExtent.height == 0)
+            return;
+
+        constexpr float buttonSize = 52.0f;
+        constexpr float margin = 14.0f;
+        float left = static_cast<float>(swapChainExtent.width) - buttonSize - margin;
+        float top = static_cast<float>(swapChainExtent.height) - buttonSize - margin;
+        float r = 0.78f, g = 0.84f, b = 0.92f;
+
+        if (trashButtonPressed && !trashButtonCancelled)
+        {
+            r = 1.0f;
+            g = 0.62f;
+            b = 0.30f;
+        }
+        else if (pointerOverTrash && !trashButtonCancelled)
+        {
+            r = 1.0f;
+            g = 0.38f;
+            b = 0.34f;
+        }
+
+        appendUiLine(vertices, left + 2.0f, top + 2.0f, left + buttonSize - 2.0f, top + 2.0f, 0.10f, 0.13f, 0.18f);
+        appendUiLine(vertices, left + buttonSize - 2.0f, top + 2.0f, left + buttonSize - 2.0f, top + buttonSize - 2.0f, 0.10f, 0.13f, 0.18f);
+        appendUiLine(vertices, left + buttonSize - 2.0f, top + buttonSize - 2.0f, left + 2.0f, top + buttonSize - 2.0f, 0.10f, 0.13f, 0.18f);
+        appendUiLine(vertices, left + 2.0f, top + buttonSize - 2.0f, left + 2.0f, top + 2.0f, 0.10f, 0.13f, 0.18f);
+
+        appendUiLine(vertices, left + 14.0f, top + 17.0f, left + 38.0f, top + 17.0f, r, g, b);
+        appendUiLine(vertices, left + 21.0f, top + 13.0f, left + 31.0f, top + 13.0f, r, g, b);
+        appendUiLine(vertices, left + 24.0f, top + 13.0f, left + 24.0f, top + 10.0f, r, g, b);
+        appendUiLine(vertices, left + 24.0f, top + 10.0f, left + 28.0f, top + 10.0f, r, g, b);
+        appendUiLine(vertices, left + 28.0f, top + 10.0f, left + 28.0f, top + 13.0f, r, g, b);
+        appendUiLine(vertices, left + 17.0f, top + 19.0f, left + 19.0f, top + 39.0f, r, g, b);
+        appendUiLine(vertices, left + 19.0f, top + 39.0f, left + 33.0f, top + 39.0f, r, g, b);
+        appendUiLine(vertices, left + 33.0f, top + 39.0f, left + 35.0f, top + 19.0f, r, g, b);
+        appendUiLine(vertices, left + 23.0f, top + 22.0f, left + 23.0f, top + 35.0f, r, g, b);
+        appendUiLine(vertices, left + 27.0f, top + 22.0f, left + 27.0f, top + 35.0f, r, g, b);
+        appendUiLine(vertices, left + 31.0f, top + 22.0f, left + 31.0f, top + 35.0f, r, g, b);
+
+        appendUiLine(vertices, left + 9.0f, top + 46.0f, left + 43.0f, top + 46.0f, 0.18f, 0.20f, 0.24f);
+        if (trashButtonPressed && !trashButtonCancelled)
+        {
+            float elapsed = static_cast<float>(GetTickCount64() - trashButtonPressTime);
+            float progress = std::clamp(elapsed / static_cast<float>(CLEAR_SCENE_HOLD_MS), 0.0f, 1.0f);
+            appendUiLine(vertices, left + 9.0f, top + 46.0f,
+                         left + 9.0f + 34.0f * progress, top + 46.0f,
+                         1.0f, 0.62f, 0.30f);
+        }
     }
 
     uint32_t findGraphicsAndComputeQueueFamily(VkPhysicalDevice physDevice)
@@ -1060,6 +1219,7 @@ private:
         std::vector<LineVertex> lineVerts;
         buildFaradayLines(currentCharges, lineVerts);
         appendHoveredChargeLabel(lineVerts);
+        appendTrashButton(lineVerts);
         if (!lineVerts.empty())
         {
             std::memcpy(lineVertexMapped, lineVerts.data(), sizeof(LineVertex) * lineVerts.size());
@@ -1475,8 +1635,21 @@ public:
             if (self)
             {
                 self->trackingMouseLeave = false;
+                self->pointerOverTrash = false;
+                if (self->trashButtonPressed)
+                    self->trashButtonCancelled = true;
                 if (!self->isDragging)
                     self->hoveredChargeIndex = -1;
+            }
+            return 0;
+
+        case WM_CAPTURECHANGED:
+            if (self)
+            {
+                self->isDragging = false;
+                self->draggedChargeIndex = -1;
+                self->trashButtonPressed = false;
+                self->trashButtonCancelled = false;
             }
             return 0;
 
@@ -1493,13 +1666,21 @@ public:
                         self->height = clientRect.bottom - clientRect.top;
                     }
                 }
+                else if (self->trashButtonPressed)
+                {
+                    self->trashButtonCancelled = true;
+                }
                 self->framebufferResized = true;
             }
             return 0;
 
         case WM_ENTERSIZEMOVE:
             if (self)
+            {
                 self->interactiveResize = true;
+                if (self->trashButtonPressed)
+                    self->trashButtonCancelled = true;
+            }
             return 0;
 
         case WM_EXITSIZEMOVE:
@@ -1520,7 +1701,8 @@ public:
         case WM_RBUTTONUP:
             if (self)
             {
-                self->handleMouseUp();
+                self->handleMouseUp(hwnd, static_cast<float>(GET_X_LPARAM(lParam)),
+                                    static_cast<float>(GET_Y_LPARAM(lParam)));
             }
             return 0;
 
@@ -1585,6 +1767,9 @@ public:
                     TranslateMessage(&msg);
                     DispatchMessage(&msg);
                 }
+
+                if (isRunning && !windowMinimized)
+                    updateClearSceneHold(hwnd);
 
                 if (isRunning && !windowMinimized && !interactiveResize &&
                     width > 0 && height > 0)
