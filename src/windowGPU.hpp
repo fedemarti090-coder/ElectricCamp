@@ -84,6 +84,8 @@ private:
 
     int draggedChargeIndex = -1;
     bool isDragging = false;
+    int wheelDeltaRemainder = 0;
+    int wheelChargeIndex = -1;
 
     int findChargeAt(float mx, float my, float grabRadius = 15.0f) const
     {
@@ -103,6 +105,32 @@ private:
             }
         }
         return bestIdx;
+    }
+
+    void handleMouseWheel(HWND hwnd, WPARAM wParam, LPARAM lParam)
+    {
+        POINT cursorPos{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        if (!ScreenToClient(hwnd, &cursorPos))
+            return;
+
+        int hit = findChargeAt(static_cast<float>(cursorPos.x), static_cast<float>(cursorPos.y));
+        if (hit < 0)
+        {
+            wheelDeltaRemainder = 0;
+            wheelChargeIndex = -1;
+            return;
+        }
+
+        if (hit != wheelChargeIndex)
+        {
+            wheelDeltaRemainder = 0;
+            wheelChargeIndex = hit;
+        }
+
+        wheelDeltaRemainder += GET_WHEEL_DELTA_WPARAM(wParam);
+        int chargeSteps = wheelDeltaRemainder / WHEEL_DELTA;
+        wheelDeltaRemainder %= WHEEL_DELTA;
+        charges[hit].q += static_cast<float>(chargeSteps);
     }
 
     void handleMouseDown(HWND hwnd, float mx, float my, float newChargeValue)
@@ -224,9 +252,8 @@ private:
             if ((hasPositive && src.q <= 0.0f) || (!hasPositive && src.q >= 0.0f))
                 continue;
 
-            int numRays = hasPositive
-                              ? std::clamp(static_cast<int>(std::abs(src.q) * 36.0f), 24, 72)
-                              : std::clamp(static_cast<int>(std::abs(src.q) * 18.0f), 12, 36);
+            constexpr float raysPerCoulomb = 16.0f;
+            int numRays = std::clamp(static_cast<int>(std::abs(src.q) * raysPerCoulomb), 1, 72);
             float startRadius = 9.5f;
 
             for (int rIdx = 0; rIdx < numRays; ++rIdx)
@@ -1221,6 +1248,13 @@ public:
             if (self)
             {
                 self->handleMouseDown(hwnd, static_cast<float>(GET_X_LPARAM(lParam)), static_cast<float>(GET_Y_LPARAM(lParam)), -1.0f);
+            }
+            return 0;
+
+        case WM_MOUSEWHEEL:
+            if (self)
+            {
+                self->handleMouseWheel(hwnd, wParam, lParam);
             }
             return 0;
 
