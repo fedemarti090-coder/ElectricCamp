@@ -1,7 +1,7 @@
 # Electric Camp
 
 <p align="center">
-  <img src="./img/video.gif" alt="Anteprima del visualizzatore di campi elettrostatici" width="820" />
+  <img src="./img/img-2.png" alt="Configurazione del campo elettrostatico 3" width="820" />
 </p>
 
 Visualizzatore interattivo di campi elettrostatici statici in tempo reale su **Vulkan** e **C++20**.
@@ -23,7 +23,7 @@ cmake --build build --config Release --target ElectricCamp
 cmake --install build --config Release --prefix build\Portable
 ```
 
-La cartella `build\Portable` contiene un solo file, `ElectricCamp.exe`, con gli shader incorporati e il runtime C++ statico. Sul PC di destinazione non servono Visual Studio, CMake o il Vulkan SDK, ma è necessario un driver grafico con supporto Vulkan. L'eseguibile è x64.
+La cartella `Portable\` contiene un solo file, `ElectricCamp-Windows-x64.zip`, de-zippandolo si ottiene un exe con gli shader incorporati e il runtime C++ statico. Sul PC di destinazione non servono Visual Studio, CMake o il Vulkan SDK, ma è necessario un driver grafico con supporto Vulkan. L'eseguibile è x64.
 
 ### Cosa mostra
 - **Mappa d'intensità su compute shader:** calcola in parallelo su GPU il contributo del campo per ogni pixel e lo proietta sullo schermo.
@@ -31,10 +31,11 @@ La cartella `build\Portable` contiene un solo file, `ElectricCamp.exe`, con gli 
 - **Aggiornamento istantaneo:** ogni click o trascinamento ricalcola subito l'intera configurazione del campo senza interruzioni.
 
 <p align="center">
-  <img src="./img/img-1.png" alt="Configurazione del campo elettrostatico 1" width="820" />
+  <img src="./img/img-0.png" alt="Configurazione del campo elettrostatico 1" width="820" />
 </p>
 
 
 <p align="center">
-  <img src="./img/img-0.png" alt="Configurazione del campo elettrostatico 2" width="820" />
+  <img src="./img/img-1.png" alt="Configurazione del campo elettrostatico 2" width="820" />
 </p>
+
