@@ -1,0 +1,71 @@
+cmake_minimum_required(VERSION 3.20)
+project(ElectricCamp LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(Vulkan_ROOT "$ENV{VULKAN_SDK}")
+find_package(Vulkan REQUIRED)
+
+find_program(GLSLC_EXECUTABLE glslc HINTS "$ENV{VULKAN_SDK}/Bin")
+if(NOT GLSLC_EXECUTABLE)
+    message(FATAL_ERROR "glslc non trovato! Controlla VULKAN_SDK.")
+endif()
+
+set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+set(COMP_SRC "${SHADER_DIR}/field.comp")
+set(COMP_SPV "${SHADER_DIR}/field.comp.spv")
+
+set(VERT_SRC "${SHADER_DIR}/line.vert")
+set(VERT_SPV "${SHADER_DIR}/line.vert.spv")
+
+set(FRAG_SRC "${SHADER_DIR}/line.frag")
+set(FRAG_SPV "${SHADER_DIR}/line.frag.spv")
+
+add_custom_command(
+    OUTPUT "${COMP_SPV}"
+    COMMAND "${GLSLC_EXECUTABLE}" "${COMP_SRC}" -o "${COMP_SPV}"
+    DEPENDS "${COMP_SRC}"
+)
+
+add_custom_command(
+    OUTPUT "${VERT_SPV}"
+    COMMAND "${GLSLC_EXECUTABLE}" "${VERT_SRC}" -o "${VERT_SPV}"
+    DEPENDS "${VERT_SRC}"
+)
+
+add_custom_command(
+    OUTPUT "${FRAG_SPV}"
+    COMMAND "${GLSLC_EXECUTABLE}" "${FRAG_SRC}" -o "${FRAG_SPV}"
+    DEPENDS "${FRAG_SRC}"
+)
+
+add_custom_target(CompileShaders DEPENDS "${COMP_SPV}" "${VERT_SPV}" "${FRAG_SPV}")
+
+add_executable(ElectricCamp WIN32
+    main.cpp
+    src/windowGPU.hpp
+)
+add_dependencies(ElectricCamp CompileShaders)
+add_custom_command(TARGET ElectricCamp POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${COMP_SPV}" "$<TARGET_FILE_DIR:ElectricCamp>"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${VERT_SPV}" "$<TARGET_FILE_DIR:ElectricCamp>"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${FRAG_SPV}" "$<TARGET_FILE_DIR:ElectricCamp>"
+    VERBATIM
+)
+
+target_include_directories(ElectricCamp PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_link_libraries(ElectricCamp PRIVATE
+    Vulkan::Vulkan
+    user32
+    gdi32
+)
+
+if(MSVC)
+    target_compile_options(ElectricCamp PRIVATE "/MT")
+    target_link_options(ElectricCamp PRIVATE "/SUBSYSTEM:WINDOWS")
+endif()
