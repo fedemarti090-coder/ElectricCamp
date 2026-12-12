@@ -88,6 +88,8 @@ private:
 
     int draggedChargeIndex = -1;
     bool isDragging = false;
+    int hoveredChargeIndex = -1;
+    bool trackingMouseLeave = false;
     int wheelDeltaRemainder = 0;
     int wheelChargeIndex = -1;
 
@@ -120,10 +122,12 @@ private:
         int hit = findChargeAt(static_cast<float>(cursorPos.x), static_cast<float>(cursorPos.y));
         if (hit < 0)
         {
+            hoveredChargeIndex = -1;
             wheelDeltaRemainder = 0;
             wheelChargeIndex = -1;
             return;
         }
+        hoveredChargeIndex = hit;
 
         if (hit != wheelChargeIndex)
         {
@@ -142,6 +146,7 @@ private:
         int hit = findChargeAt(mx, my, 15.0f);
         if (hit >= 0)
         {
+            hoveredChargeIndex = hit;
             draggedChargeIndex = hit;
             isDragging = true;
             SetCapture(hwnd);
@@ -152,6 +157,7 @@ private:
         {
             charges.push_back({mx, my, newChargeValue, 0.0f});
             draggedChargeIndex = static_cast<int>(charges.size()) - 1;
+            hoveredChargeIndex = draggedChargeIndex;
             isDragging = true;
             SetCapture(hwnd);
         }
@@ -160,13 +166,17 @@ private:
     void handleMouseMove(float mx, float my)
     {
         if (!isDragging || draggedChargeIndex < 0 || draggedChargeIndex >= static_cast<int>(charges.size()))
+        {
+            hoveredChargeIndex = findChargeAt(mx, my);
             return;
+        }
 
         float maxX = static_cast<float>(swapChainExtent.width > 0 ? swapChainExtent.width : static_cast<uint32_t>(width));
         float maxY = static_cast<float>(swapChainExtent.height > 0 ? swapChainExtent.height : static_cast<uint32_t>(height));
 
         charges[draggedChargeIndex].x = std::clamp(mx, 0.0f, maxX);
         charges[draggedChargeIndex].y = std::clamp(my, 0.0f, maxY);
+        hoveredChargeIndex = draggedChargeIndex;
     }
 
     void handleMouseUp()
@@ -329,6 +339,93 @@ private:
                 }
             }
         }
+    }
+
+    static uint8_t chargeGlyphRow(char glyph, int row)
+    {
+        static constexpr uint8_t digits[10][7] = {
+            {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E},
+            {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},
+            {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F},
+            {0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E},
+            {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02},
+            {0x1F, 0x10, 0x10, 0x1E, 0x01, 0x01, 0x1E},
+            {0x0E, 0x10, 0x10, 0x1E, 0x11, 0x11, 0x0E},
+            {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},
+            {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E},
+            {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x01, 0x0E}};
+
+        if (glyph >= '0' && glyph <= '9')
+            return digits[glyph - '0'][row];
+
+        if (glyph == '+')
+        {
+            constexpr uint8_t plus[7] = {0x04, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x04};
+            return plus[row];
+        }
+        if (glyph == '-')
+            return row == 3 ? 0x1F : 0;
+        if (glyph == 'C')
+        {
+            constexpr uint8_t letterC[7] = {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E};
+            return letterC[row];
+        }
+        return 0;
+    }
+
+    void appendBitmapText(std::vector<LineVertex> &vertices, const std::string &text,
+                          float x, float y, float offset, float r, float g, float b) const
+    {
+        constexpr float pixelSize = 2.0f;
+        constexpr float charAdvance = 12.0f;
+
+        for (size_t charIndex = 0; charIndex < text.size(); ++charIndex)
+        {
+            for (int row = 0; row < 7; ++row)
+            {
+                uint8_t bits = chargeGlyphRow(text[charIndex], row);
+                for (int column = 0; column < 5; ++column)
+                {
+                    if ((bits & (1u << (4 - column))) == 0)
+                        continue;
+                    if (vertices.size() + 2 > MAX_LINE_VERTICES)
+                        return;
+
+                    float left = x + static_cast<float>(charIndex) * charAdvance +
+                                 static_cast<float>(column) * pixelSize + offset;
+                    float top = y + static_cast<float>(row) * pixelSize + offset;
+                    vertices.push_back({left, top, r, g, b});
+                    vertices.push_back({left + pixelSize, top, r, g, b});
+                }
+            }
+        }
+    }
+
+    void appendHoveredChargeLabel(std::vector<LineVertex> &vertices) const
+    {
+        if (hoveredChargeIndex < 0 || hoveredChargeIndex >= static_cast<int>(charges.size()))
+            return;
+
+        const Charge &charge = charges[hoveredChargeIndex];
+        int value = static_cast<int>(std::lround(charge.q));
+        std::string text = (value > 0 ? "+" : "") + std::to_string(value) + "C";
+        float textWidth = static_cast<float>(text.size()) * 12.0f - 2.0f;
+
+        float x = charge.x + 12.0f;
+        if (x + textWidth + 2.0f > static_cast<float>(swapChainExtent.width))
+            x = charge.x - textWidth - 12.0f;
+
+        float y = charge.y - 7.0f;
+        if (y < 2.0f)
+            y = charge.y + 10.0f;
+
+        float maxX = std::max(2.0f, static_cast<float>(swapChainExtent.width) - textWidth - 2.0f);
+        float maxY = std::max(2.0f, static_cast<float>(swapChainExtent.height) - 16.0f);
+        x = std::clamp(x, 2.0f, maxX);
+        y = std::clamp(y, 2.0f, maxY);
+
+        appendBitmapText(vertices, text, x, y, 1.0f, 0.02f, 0.03f, 0.05f);
+        appendBitmapText(vertices, text, x, y, 0.0f, 1.0f, 0.96f, 0.78f);
     }
 
     uint32_t findGraphicsAndComputeQueueFamily(VkPhysicalDevice physDevice)
@@ -962,6 +1059,7 @@ private:
 
         std::vector<LineVertex> lineVerts;
         buildFaradayLines(currentCharges, lineVerts);
+        appendHoveredChargeLabel(lineVerts);
         if (!lineVerts.empty())
         {
             std::memcpy(lineVertexMapped, lineVerts.data(), sizeof(LineVertex) * lineVerts.size());
@@ -1361,7 +1459,24 @@ public:
         case WM_MOUSEMOVE:
             if (self)
             {
+                if (!self->trackingMouseLeave)
+                {
+                    TRACKMOUSEEVENT trackMouseLeave{};
+                    trackMouseLeave.cbSize = sizeof(trackMouseLeave);
+                    trackMouseLeave.dwFlags = TME_LEAVE;
+                    trackMouseLeave.hwndTrack = hwnd;
+                    self->trackingMouseLeave = TrackMouseEvent(&trackMouseLeave) != FALSE;
+                }
                 self->handleMouseMove(static_cast<float>(GET_X_LPARAM(lParam)), static_cast<float>(GET_Y_LPARAM(lParam)));
+            }
+            return 0;
+
+        case WM_MOUSELEAVE:
+            if (self)
+            {
+                self->trackingMouseLeave = false;
+                if (!self->isDragging)
+                    self->hoveredChargeIndex = -1;
             }
             return 0;
 
