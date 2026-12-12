@@ -13,6 +13,18 @@ Posiziona, sposta e combina cariche positive e negative per esplorare visivament
 > * **Rotella sopra una carica:** aumenta o diminuisce la carica di `1 C` per scatto; a `0 C` la particella diventa grigia e non genera campo.
 > * **Cestino in basso a destra:** trascina una particella sopra l'icona per eliminarla; tieni premuto per 1,5 secondi per svuotare la scena.
 
+### Distribuzione su Windows
+
+Per creare l'eseguibile Release portatile:
+
+```powershell
+cmake -S . -B build
+cmake --build build --config Release --target ElectricCamp
+cmake --install build --config Release --prefix build\Portable
+```
+
+La cartella `build\Portable` contiene un solo file, `ElectricCamp.exe`, con gli shader incorporati e il runtime C++ statico. Sul PC di destinazione non servono Visual Studio, CMake o il Vulkan SDK, ma è necessario un driver grafico con supporto Vulkan. L'eseguibile è x64.
+
 ### Cosa mostra
 - **Mappa d'intensità su compute shader:** calcola in parallelo su GPU il contributo del campo per ogni pixel e lo proietta sullo schermo.
 - **Linee di forza e frecce di Faraday:** traccia le linee tangenti al campo con frecce direzionali per leggere verso, densità e interazione tra cariche concordi e discordi.

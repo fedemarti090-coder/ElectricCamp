@@ -13,8 +13,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -35,6 +33,13 @@ struct LineVertex
 class WinINIT
 {
 private:
+    enum ShaderResourceId : int
+    {
+        FIELD_SHADER_RESOURCE = 101,
+        VERTEX_SHADER_RESOURCE = 102,
+        FRAGMENT_SHADER_RESOURCE = 103
+    };
+
     VkInstance instance = VK_NULL_HANDLE;
     VkSurfaceKHR surface = VK_NULL_HANDLE;
 
@@ -630,36 +635,31 @@ private:
         throw std::runtime_error("Memoria GPU compatibile non trovata!");
     }
 
-    VkShaderModule createShaderModule(const std::string &filename)
+    VkShaderModule createShaderModule(int resourceId, const std::string &filename)
     {
-        std::vector<wchar_t> executablePath(32768);
-        DWORD pathLength = GetModuleFileNameW(nullptr, executablePath.data(),
-                                              static_cast<DWORD>(executablePath.size()));
-        if (pathLength == 0 || pathLength == static_cast<DWORD>(executablePath.size()))
+        HINSTANCE module = GetModuleHandleW(nullptr);
+        HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(resourceId), RT_RCDATA);
+        if (resource == nullptr)
         {
-            throw std::runtime_error("Impossibile determinare la cartella dell'eseguibile.");
+            throw std::runtime_error("Risorsa shader non trovata: " + filename);
         }
 
-        std::filesystem::path shaderPath(
-            std::wstring(executablePath.data(), pathLength));
-        shaderPath = shaderPath.parent_path() / filename;
-
-        std::ifstream file(shaderPath, std::ios::ate | std::ios::binary);
-        if (!file.is_open())
+        DWORD resourceSize = SizeofResource(module, resource);
+        HGLOBAL loadedResource = LoadResource(module, resource);
+        const void *resourceBytes = loadedResource != nullptr ? LockResource(loadedResource) : nullptr;
+        if (resourceBytes == nullptr || resourceSize == 0 ||
+            resourceSize % sizeof(uint32_t) != 0)
         {
-            throw std::runtime_error("Impossibile aprire lo shader accanto all'eseguibile: " + filename);
+            throw std::runtime_error("Risorsa shader non valida: " + filename);
         }
 
-        size_t fileSize = static_cast<size_t>(file.tellg());
-        std::vector<char> buffer(fileSize);
-        file.seekg(0);
-        file.read(buffer.data(), fileSize);
-        file.close();
+        std::vector<uint32_t> shaderCode(resourceSize / sizeof(uint32_t));
+        std::memcpy(shaderCode.data(), resourceBytes, resourceSize);
 
         VkShaderModuleCreateInfo createInfo{};
         createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        createInfo.codeSize = buffer.size();
-        createInfo.pCode = reinterpret_cast<const uint32_t *>(buffer.data());
+        createInfo.codeSize = resourceSize;
+        createInfo.pCode = shaderCode.data();
 
         VkShaderModule shaderModule;
         if (vkCreateShaderModule(device, &createInfo, nullptr, &shaderModule) != VK_SUCCESS)
@@ -849,8 +849,8 @@ private:
             }
         }
 
-        VkShaderModule vertModule = createShaderModule("line.vert.spv");
-        VkShaderModule fragModule = createShaderModule("line.frag.spv");
+        VkShaderModule vertModule = createShaderModule(VERTEX_SHADER_RESOURCE, "line.vert.spv");
+        VkShaderModule fragModule = createShaderModule(FRAGMENT_SHADER_RESOURCE, "line.frag.spv");
 
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -1123,7 +1123,7 @@ private:
             throw std::runtime_error("Impossibile creare ComputePipelineLayout!");
         }
 
-        VkShaderModule compModule = createShaderModule("field.comp.spv");
+        VkShaderModule compModule = createShaderModule(FIELD_SHADER_RESOURCE, "field.comp.spv");
         VkComputePipelineCreateInfo pipeInfo{};
         pipeInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
         pipeInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
