@@ -78,9 +78,13 @@ private:
     VkSemaphore imageAvailableSemaphore = VK_NULL_HANDLE;
     VkSemaphore renderFinishedSemaphore = VK_NULL_HANDLE;
     VkFence inFlightFence = VK_NULL_HANDLE;
+    uint32_t queueFamilyIndex = UINT32_MAX;
 
     int width = 1200;
     int height = 800;
+    bool framebufferResized = false;
+    bool windowMinimized = false;
+    bool interactiveResize = false;
 
     int draggedChargeIndex = -1;
     bool isDragging = false;
@@ -934,10 +938,21 @@ private:
     void drawFrame(const std::vector<Charge> currentCharges)
     {
         vkWaitForFences(device, 1, &inFlightFence, VK_TRUE, UINT64_MAX);
-        vkResetFences(device, 1, &inFlightFence);
 
         uint32_t imageIndex;
-        vkAcquireNextImageKHR(device, swapChain, UINT64_MAX, imageAvailableSemaphore, VK_NULL_HANDLE, &imageIndex);
+        VkResult acquireResult = vkAcquireNextImageKHR(
+            device, swapChain, UINT64_MAX, imageAvailableSemaphore, VK_NULL_HANDLE, &imageIndex);
+        if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR)
+        {
+            framebufferResized = true;
+            return;
+        }
+        if (acquireResult != VK_SUCCESS && acquireResult != VK_SUBOPTIMAL_KHR)
+        {
+            throw std::runtime_error("Impossibile acquisire un'immagine dalla swapchain!");
+        }
+
+        vkResetFences(device, 1, &inFlightFence);
 
         uint32_t activeCharges = std::min(static_cast<uint32_t>(currentCharges.size()), MAX_CHARGES);
         if (activeCharges > 0)
@@ -1036,7 +1051,10 @@ private:
         submitInfo.signalSemaphoreCount = 1;
         submitInfo.pSignalSemaphores = &renderFinishedSemaphore;
 
-        vkQueueSubmit(graphicsQueue, 1, &submitInfo, inFlightFence);
+        if (vkQueueSubmit(graphicsQueue, 1, &submitInfo, inFlightFence) != VK_SUCCESS)
+        {
+            throw std::runtime_error("Impossibile inviare il frame alla coda Vulkan!");
+        }
 
         VkPresentInfoKHR presentInfo{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
         presentInfo.waitSemaphoreCount = 1;
@@ -1044,7 +1062,17 @@ private:
         presentInfo.swapchainCount = 1;
         presentInfo.pSwapchains = &swapChain;
         presentInfo.pImageIndices = &imageIndex;
-        vkQueuePresentKHR(graphicsQueue, &presentInfo);
+        VkResult presentResult = vkQueuePresentKHR(graphicsQueue, &presentInfo);
+        if (presentResult == VK_ERROR_OUT_OF_DATE_KHR ||
+            presentResult == VK_SUBOPTIMAL_KHR ||
+            acquireResult == VK_SUBOPTIMAL_KHR)
+        {
+            framebufferResized = true;
+        }
+        else if (presentResult != VK_SUCCESS)
+        {
+            throw std::runtime_error("Impossibile presentare il frame Vulkan!");
+        }
     }
 
     void initVulkan(HWND hwnd, HINSTANCE hInstance)
@@ -1091,7 +1119,7 @@ private:
         vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data());
         physicalDevice = devices[0];
 
-        uint32_t queueFamilyIndex = findGraphicsAndComputeQueueFamily(physicalDevice);
+        queueFamilyIndex = findGraphicsAndComputeQueueFamily(physicalDevice);
 
         float queuePriority = 1.0f;
         VkDeviceQueueCreateInfo queueCreateInfo{};
@@ -1119,24 +1147,33 @@ private:
 
         createSwapChain();
         initComputeResources(queueFamilyIndex);
+        framebufferResized = false;
     }
 
-    void cleanupVulkan()
+    void cleanupDeviceResources()
     {
-        if (device != VK_NULL_HANDLE)
+        if (inFlightFence != VK_NULL_HANDLE)
         {
-            vkDeviceWaitIdle(device);
+            vkDestroyFence(device, inFlightFence, nullptr);
+            inFlightFence = VK_NULL_HANDLE;
+        }
+        if (renderFinishedSemaphore != VK_NULL_HANDLE)
+        {
+            vkDestroySemaphore(device, renderFinishedSemaphore, nullptr);
+            renderFinishedSemaphore = VK_NULL_HANDLE;
+        }
+        if (imageAvailableSemaphore != VK_NULL_HANDLE)
+        {
+            vkDestroySemaphore(device, imageAvailableSemaphore, nullptr);
+            imageAvailableSemaphore = VK_NULL_HANDLE;
         }
 
-        if (inFlightFence != VK_NULL_HANDLE)
-            vkDestroyFence(device, inFlightFence, nullptr);
-        if (renderFinishedSemaphore != VK_NULL_HANDLE)
-            vkDestroySemaphore(device, renderFinishedSemaphore, nullptr);
-        if (imageAvailableSemaphore != VK_NULL_HANDLE)
-            vkDestroySemaphore(device, imageAvailableSemaphore, nullptr);
-
         if (commandPool != VK_NULL_HANDLE)
+        {
             vkDestroyCommandPool(device, commandPool, nullptr);
+            commandPool = VK_NULL_HANDLE;
+            commandBuffer = VK_NULL_HANDLE;
+        }
 
         if (lineVertexMapped != nullptr)
         {
@@ -1144,14 +1181,26 @@ private:
             lineVertexMapped = nullptr;
         }
         if (lineVertexBuffer != VK_NULL_HANDLE)
+        {
             vkDestroyBuffer(device, lineVertexBuffer, nullptr);
+            lineVertexBuffer = VK_NULL_HANDLE;
+        }
         if (lineVertexMemory != VK_NULL_HANDLE)
+        {
             vkFreeMemory(device, lineVertexMemory, nullptr);
+            lineVertexMemory = VK_NULL_HANDLE;
+        }
 
         if (linePipeline != VK_NULL_HANDLE)
+        {
             vkDestroyPipeline(device, linePipeline, nullptr);
+            linePipeline = VK_NULL_HANDLE;
+        }
         if (linePipelineLayout != VK_NULL_HANDLE)
+        {
             vkDestroyPipelineLayout(device, linePipelineLayout, nullptr);
+            linePipelineLayout = VK_NULL_HANDLE;
+        }
 
         for (auto fb : lineFramebuffers)
         {
@@ -1161,17 +1210,33 @@ private:
         lineFramebuffers.clear();
 
         if (lineRenderPass != VK_NULL_HANDLE)
+        {
             vkDestroyRenderPass(device, lineRenderPass, nullptr);
+            lineRenderPass = VK_NULL_HANDLE;
+        }
 
         if (computePipeline != VK_NULL_HANDLE)
+        {
             vkDestroyPipeline(device, computePipeline, nullptr);
+            computePipeline = VK_NULL_HANDLE;
+        }
         if (computePipelineLayout != VK_NULL_HANDLE)
+        {
             vkDestroyPipelineLayout(device, computePipelineLayout, nullptr);
+            computePipelineLayout = VK_NULL_HANDLE;
+        }
 
         if (descriptorPool != VK_NULL_HANDLE)
+        {
             vkDestroyDescriptorPool(device, descriptorPool, nullptr);
+            descriptorPool = VK_NULL_HANDLE;
+            descriptorSet = VK_NULL_HANDLE;
+        }
         if (descriptorSetLayout != VK_NULL_HANDLE)
+        {
             vkDestroyDescriptorSetLayout(device, descriptorSetLayout, nullptr);
+            descriptorSetLayout = VK_NULL_HANDLE;
+        }
 
         if (chargeBufferMapped != nullptr)
         {
@@ -1179,16 +1244,31 @@ private:
             chargeBufferMapped = nullptr;
         }
         if (chargeBuffer != VK_NULL_HANDLE)
+        {
             vkDestroyBuffer(device, chargeBuffer, nullptr);
+            chargeBuffer = VK_NULL_HANDLE;
+        }
         if (chargeBufferMemory != VK_NULL_HANDLE)
+        {
             vkFreeMemory(device, chargeBufferMemory, nullptr);
+            chargeBufferMemory = VK_NULL_HANDLE;
+        }
 
         if (computeImageView != VK_NULL_HANDLE)
+        {
             vkDestroyImageView(device, computeImageView, nullptr);
+            computeImageView = VK_NULL_HANDLE;
+        }
         if (computeImage != VK_NULL_HANDLE)
+        {
             vkDestroyImage(device, computeImage, nullptr);
+            computeImage = VK_NULL_HANDLE;
+        }
         if (computeImageMemory != VK_NULL_HANDLE)
+        {
             vkFreeMemory(device, computeImageMemory, nullptr);
+            computeImageMemory = VK_NULL_HANDLE;
+        }
 
         for (auto view : swapChainImageViews)
         {
@@ -1196,14 +1276,36 @@ private:
                 vkDestroyImageView(device, view, nullptr);
         }
         swapChainImageViews.clear();
+        swapChainImages.clear();
 
         if (swapChain != VK_NULL_HANDLE)
         {
             vkDestroySwapchainKHR(device, swapChain, nullptr);
             swapChain = VK_NULL_HANDLE;
         }
+        swapChainExtent = {};
+    }
+
+    void recreateSwapChain()
+    {
+        if (windowMinimized || width <= 0 || height <= 0)
+            return;
+
+        if (vkDeviceWaitIdle(device) != VK_SUCCESS)
+            throw std::runtime_error("Impossibile attendere il completamento del device Vulkan!");
+
+        cleanupDeviceResources();
+        createSwapChain();
+        initComputeResources(queueFamilyIndex);
+        framebufferResized = false;
+    }
+
+    void cleanupVulkan()
+    {
         if (device != VK_NULL_HANDLE)
         {
+            vkDeviceWaitIdle(device);
+            cleanupDeviceResources();
             vkDestroyDevice(device, nullptr);
             device = VK_NULL_HANDLE;
         }
@@ -1220,9 +1322,7 @@ private:
     }
 
 public:
-    std::vector<Charge> charges = {
-        {450.0f, 400.0f, 1.0f, 0.0f},
-        {750.0f, 400.0f, -1.0f, 0.0f}};
+    std::vector<Charge> charges;
 
     static LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     {
@@ -1262,6 +1362,42 @@ public:
             if (self)
             {
                 self->handleMouseMove(static_cast<float>(GET_X_LPARAM(lParam)), static_cast<float>(GET_Y_LPARAM(lParam)));
+            }
+            return 0;
+
+        case WM_SIZE:
+            if (self)
+            {
+                self->windowMinimized = (wParam == SIZE_MINIMIZED);
+                if (!self->windowMinimized)
+                {
+                    RECT clientRect{};
+                    if (GetClientRect(hwnd, &clientRect))
+                    {
+                        self->width = clientRect.right - clientRect.left;
+                        self->height = clientRect.bottom - clientRect.top;
+                    }
+                }
+                self->framebufferResized = true;
+            }
+            return 0;
+
+        case WM_ENTERSIZEMOVE:
+            if (self)
+                self->interactiveResize = true;
+            return 0;
+
+        case WM_EXITSIZEMOVE:
+            if (self)
+            {
+                self->interactiveResize = false;
+                RECT clientRect{};
+                if (GetClientRect(hwnd, &clientRect))
+                {
+                    self->width = clientRect.right - clientRect.left;
+                    self->height = clientRect.bottom - clientRect.top;
+                }
+                self->framebufferResized = true;
             }
             return 0;
 
@@ -1320,23 +1456,36 @@ public:
         MSG msg = {};
         bool isRunning = true;
 
-        while (isRunning)
+        try
         {
-            while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE))
+            while (isRunning)
             {
-                if (msg.message == WM_QUIT)
+                while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE))
                 {
-                    isRunning = false;
-                    break;
+                    if (msg.message == WM_QUIT)
+                    {
+                        isRunning = false;
+                        break;
+                    }
+                    TranslateMessage(&msg);
+                    DispatchMessage(&msg);
                 }
-                TranslateMessage(&msg);
-                DispatchMessage(&msg);
-            }
 
-            if (isRunning && !IsIconic(hwnd))
-            {
-                drawFrame(charges);
+                if (isRunning && !windowMinimized && !interactiveResize &&
+                    width > 0 && height > 0)
+                {
+                    if (framebufferResized)
+                        recreateSwapChain();
+                    if (!framebufferResized)
+                        drawFrame(charges);
+                }
             }
+        }
+        catch (const std::exception &e)
+        {
+            MessageBoxA(hwnd, e.what(), "Errore runtime Vulkan", MB_OK | MB_ICONERROR);
+            cleanupVulkan();
+            return -1;
         }
 
         cleanupVulkan();
